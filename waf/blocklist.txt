@@ -1,0 +1,2 @@
+# Blocklist IP Blue Team (satu IP/CIDR per baris). Dikelola oleh: ./blue.sh block|unblock
+192.0.2.250

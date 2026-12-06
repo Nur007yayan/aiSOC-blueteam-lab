@@ -1,0 +1,82 @@
+# =====================================================================
+#  AI BLUE TEAM LAB
+#  Aset dilindungi : DVWA (+ MariaDB)
+#  Sensor/kontrol  : OWASP ModSecurity CRS (Nginx) + blocklist IP Blue Team
+#  Akses           : http://localhost:8080 (semua lewat WAF -> logs/waf)
+# =====================================================================
+services:
+  db:
+    image: mariadb:10.11
+    container_name: blue-db
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: dvwa_root
+      MYSQL_DATABASE: dvwa
+      MYSQL_USER: dvwa
+      MYSQL_PASSWORD: p@ssw0rd
+    volumes: [dvwa-db:/var/lib/mysql]
+    networks: [lab]
+
+  dvwa:
+    image: ghcr.io/digininja/dvwa:latest
+    container_name: blue-dvwa
+    restart: unless-stopped
+    depends_on: [db]
+    environment:
+      DB_SERVER: db
+      DB_DATABASE: dvwa
+      DB_USERNAME: dvwa
+      DB_PASSWORD: p@ssw0rd
+      DEFAULT_SECURITY_LEVEL: ${DVWA_LEVEL:-low}
+    networks: [lab]
+
+  waf:
+    image: owasp/modsecurity-crs:nginx
+    container_name: blue-waf
+    restart: unless-stopped
+    depends_on: [dvwa]
+    ports: ["127.0.0.1:${LAB_PORT:-8080}:8080"]
+    environment:
+      BACKEND: http://dvwa:80
+      PORT: "8080"
+      MODSEC_RULE_ENGINE: ${WAF_MODE:-DetectionOnly}   # DetectionOnly | On
+      PARANOIA: ${WAF_PARANOIA:-1}
+      ANOMALY_INBOUND: "5"
+      ANOMALY_OUTBOUND: "4"
+      ACCESSLOG: /var/log/waf/access.log
+      ERRORLOG: /var/log/waf/error.log
+      MODSEC_AUDIT_ENGINE: RelevantOnly
+      MODSEC_AUDIT_LOG_FORMAT: JSON
+      MODSEC_AUDIT_LOG_TYPE: Serial
+      MODSEC_AUDIT_LOG: /var/log/waf/audit.log
+    volumes:
+      - ./logs/waf:/var/log/waf
+      # Rule custom Blue Team (dimuat SEBELUM CRS) + blocklist IP
+      - ./waf/custom-rules.conf:/etc/modsecurity.d/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf
+      - ./waf/blocklist.txt:/etc/modsecurity.d/blocklist.txt
+    networks: [lab]
+
+  # Sumber serangan simulasi dengan IP tetap (172.30.0.66), supaya saat Blue Team
+  # memblokir IP penyerang, browser analis di host tidak ikut terblokir.
+  attacker:
+    image: python:3.12-slim
+    container_name: blue-attacker
+    profiles: ["sim"]
+    working_dir: /lab
+    volumes: [".:/lab"]
+    environment:
+      TARGET_URL: http://waf:8080
+    command: sh -c "pip install -q requests python-dotenv && python blue/simulate.py --target http://waf:8080"
+    networks:
+      lab:
+        ipv4_address: 172.30.0.66
+
+networks:
+  lab:
+    name: ai-blueteam-lab
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  dvwa-db:
